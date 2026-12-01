@@ -9,12 +9,6 @@ namespace TelemetryHealthPredictor.Algorithm
 {
     public class Pipeline : IPipeline
     {
-        /// <summary>
-        /// A frame more than this long after the latest one starts a new flight.
-        /// Same rule as MongoConsumer's BatchHandler.
-        /// </summary>
-        private const ulong FlightGapMs = 2UL * 60UL * 1000UL;
-
         private readonly Baseline _baseline;
         private readonly KalmanHandler _kalmanHandler;
         private readonly MahalanobisHandler _mahalanobisHandler;
@@ -28,8 +22,8 @@ namespace TelemetryHealthPredictor.Algorithm
         private TransformManyBlock<ParameterData[], KalmanFilterResult>? _kalmanBlock;
         private ActionBlock<AlgorithmResult>? _senderBlock;
 
-        // ---- Flight tracking ----
-        private ulong? _latestTimestampMs;
+        // ---- Flight tracking: the flight ID carried by the current flight's frames ----
+        private long? _currentFlightId;
 
         public Pipeline
         (
@@ -53,20 +47,20 @@ namespace TelemetryHealthPredictor.Algorithm
             _logger = logger;
         }
 
-        public async Task BeginAlgorithm(ParameterData[] parameters)
+        public async Task BeginAlgorithm(TelemetryFrame frame)
         {
-            if (parameters.Length == 0)
+            ParameterData[] parameters = frame.Batch;
+
+            if (parameters is null || parameters.Length == 0)
                 return;
 
-            ulong timestampMs = parameters[0].TimestampMS;
-
-            if (IsNewFlight(timestampMs))
+            if (IsNewFlight(frame.FlightId))
             {
                 await DrainCurrentFlight();
-                Init(timestampMs);
+                Init(parameters[0].TimestampMS);
             }
 
-            _latestTimestampMs = timestampMs;
+            _currentFlightId = frame.FlightId;
 
             await _kalmanBlock!.SendAsync(parameters);
         }
@@ -88,28 +82,19 @@ namespace TelemetryHealthPredictor.Algorithm
         }
 
         /// <summary>
-        /// New flight = the first frame ever, a frame more than FlightGapMs after the latest one,
-        /// or a frame earlier than the latest one.
+        /// New flight = the first frame ever, or a frame whose flight ID differs from the current flight's.
         /// </summary>
-        private bool IsNewFlight(ulong timestampMs)
+        private bool IsNewFlight(long flightId)
         {
-            if (_latestTimestampMs is not ulong latestMs)
+            if (_currentFlightId is not long currentId)
             {
-                _logger.LogInformation("New flight: first frame received (timestamp {Timestamp} ms).", timestampMs);
+                _logger.LogInformation("New flight {FlightId}: first frame received.", flightId);
                 return true;
             }
 
-            if (timestampMs < latestMs)
+            if (flightId != currentId)
             {
-                _logger.LogInformation("New flight: timestamp went back by {Seconds:F1} s.",
-                    (latestMs - timestampMs) / 1000.0);
-                return true;
-            }
-
-            if (timestampMs - latestMs > FlightGapMs)
-            {
-                _logger.LogInformation("New flight: gap of {Seconds:F1} s since the latest frame.",
-                    (timestampMs - latestMs) / 1000.0);
+                _logger.LogInformation("New flight {FlightId}: flight ID changed from {PreviousFlightId}.", flightId, currentId);
                 return true;
             }
 
