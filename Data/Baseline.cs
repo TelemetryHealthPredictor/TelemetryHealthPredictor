@@ -1,3 +1,4 @@
+using AlgoLib.Data;
 using MathNet.Numerics.LinearAlgebra;
 
 namespace TelemetryHealthPredictor.Data
@@ -25,9 +26,12 @@ namespace TelemetryHealthPredictor.Data
         // ---- Fusion ----
         public required double[] D2Ladder { get; init; }
         public required double[] CusumRawLadder { get; init; }
+
+        /// <summary>The health score of each ladder anchor. Both ladders use it.</summary>
+        public required double[] AnchorScores { get; init; }
+
         public required double D2Weight { get; init; }
         public required double TDecay { get; init; }
-        public required double HysteresisEntry { get; init; }
-        public required double HysteresisExit { get; init; }
+        public required HealthStateThresholds StateThresholds { get; init; }
     }
 }

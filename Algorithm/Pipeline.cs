@@ -21,6 +21,7 @@ namespace TelemetryHealthPredictor.Algorithm
         private readonly CusumHandler _cusumHandler;
         private readonly FusionHandler _fusionHandler;
         private readonly IResultSender _sender;
+        private readonly IResultFileWriter _resultFile;
         private readonly ILogger<Pipeline> _logger;
 
         // ---- Blocks of the current flight, rebuilt by Init (null before the first flight) ----
@@ -38,9 +39,11 @@ namespace TelemetryHealthPredictor.Algorithm
             CusumHandler cusumHandler,
             FusionHandler fusionHandler,
             IResultSender sender,
+            IResultFileWriter resultFile,
             ILogger<Pipeline> logger
         )
         {
+            _resultFile = resultFile;
             _baseline = baseline;
             _kalmanHandler = kalmanHandler;
             _mahalanobisHandler = mahalanobisHandler;
@@ -60,7 +63,7 @@ namespace TelemetryHealthPredictor.Algorithm
             if (IsNewFlight(timestampMs))
             {
                 await DrainCurrentFlight();
-                Init();
+                Init(timestampMs);
             }
 
             _latestTimestampMs = timestampMs;
@@ -127,10 +130,14 @@ namespace TelemetryHealthPredictor.Algorithm
         }
 
         /// <summary>
-        /// Resets every algorithm with the baseline values, then builds and links a fresh set of blocks.
+        /// Starts the flight's result file, resets every algorithm with the baseline values,
+        /// then builds and links a fresh set of blocks. Runs after the previous flight has drained,
+        /// so none of its frames end up in the new file.
         /// </summary>
-        private void Init()
+        private void Init(ulong firstTimestampMs)
         {
+            _resultFile.StartFlight(firstTimestampMs);
+
             _kalmanHandler.Init(_baseline);
             _mahalanobisHandler.Init(_baseline);
             _cusumHandler.Init(_baseline);

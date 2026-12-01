@@ -1,4 +1,5 @@
 using System.Text.Json;
+using AlgoLib.Data;
 using MathNet.Numerics.LinearAlgebra;
 using Microsoft.Extensions.Options;
 using TelemetryHealthPredictor.Config.Settings;
@@ -37,6 +38,8 @@ namespace TelemetryHealthPredictor.Config.Builders
                 Path.Combine(folder, settings.NameForMDThresholds), CSVReader.ReadDoubles);
             double[] cusumRawLadder = CSVReader.Load(settings.NameForCusumRawThresholds,
                 Path.Combine(folder, settings.NameForCusumRawThresholds), CSVReader.ReadDoubles);
+            double[] anchorScores = CSVReader.Load(settings.NameForAnchorScores,
+                Path.Combine(folder, settings.NameForAnchorScores), CSVReader.ReadDoubles);
 
             EnsureLength(settings.NameForQc, qc.Count, parameterCount);
             EnsureSquare(settings.NameForR0, r0, parameterCount);
@@ -47,6 +50,10 @@ namespace TelemetryHealthPredictor.Config.Builders
             if (d2Ladder.Length <= D2OnePercentLevelIndex)
                 throw new InvalidDataException(
                     $"{settings.NameForMDThresholds}: has {d2Ladder.Length} levels, needs at least {D2OnePercentLevelIndex + 1}.");
+
+            if (anchorScores.Length != d2Ladder.Length)
+                throw new InvalidDataException(
+                    $"{settings.NameForAnchorScores}: has {anchorScores.Length} scores, expected {d2Ladder.Length} (one per ladder anchor).");
 
             using JsonDocument scalars = ReadScalars(settings);
 
@@ -65,10 +72,10 @@ namespace TelemetryHealthPredictor.Config.Builders
 
                 D2Ladder = d2Ladder,
                 CusumRawLadder = cusumRawLadder,
+                AnchorScores = anchorScores,
                 D2Weight = GetScalar(scalars, settings, settings.D2WeightKey),
                 TDecay = GetScalar(scalars, settings, settings.TDecayKey),
-                HysteresisEntry = GetScalar(scalars, settings, settings.HysteresisEntryKey),
-                HysteresisExit = GetScalar(scalars, settings, settings.HysteresisExitKey)
+                StateThresholds = GetStateThresholds(scalars, settings)
             };
         }
 
@@ -81,10 +88,24 @@ namespace TelemetryHealthPredictor.Config.Builders
 
         private static double GetScalar(JsonDocument scalars, BaselineSettings settings, string key)
         {
+            return GetElement(scalars, settings, key).GetDouble();
+        }
+
+        private static HealthStateThresholds GetStateThresholds(JsonDocument scalars, BaselineSettings settings)
+        {
+            string key = settings.HealthStateThresholdsKey;
+
+            // Throws if any of the thresholds is missing, because they're all required properties
+            return GetElement(scalars, settings, key).Deserialize<HealthStateThresholds>()
+                ?? throw new InvalidDataException($"'{key}' is null in '{settings.ScalarsFileName}'.");
+        }
+
+        private static JsonElement GetElement(JsonDocument scalars, BaselineSettings settings, string key)
+        {
             if (!scalars.RootElement.TryGetProperty(key, out JsonElement element))
                 throw new KeyNotFoundException($"Key '{key}' was not found in '{settings.ScalarsFileName}'.");
 
-            return element.GetDouble();
+            return element;
         }
 
         private static void EnsureLength(string fileName, int actual, int expected)

@@ -1,4 +1,5 @@
-﻿using AlgoLib.Algorithms.Abstractions;
+﻿using System.Text.Json.Serialization;
+using AlgoLib.Algorithms.Abstractions;
 using AlgoLib.Algorithms.Implementations;
 using TelemetryHealthPredictor.Algorithm;
 using TelemetryHealthPredictor.Algorithm.Delegates.Abstractions;
@@ -16,7 +17,9 @@ namespace TelemetryHealthPredictor.Setup.BuilderExtensions
     {
         public static WebApplicationBuilder RegisterServices(this WebApplicationBuilder builder)
         {
-            builder.Services.AddSignalR();
+            builder.Services.AddSignalR()
+                .AddJsonProtocol(options =>
+                    options.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 
             builder.Services.Configure<KafkaConsumerConfig>
                 (builder.Configuration.GetSection(nameof(KafkaConsumerConfig)));
@@ -38,6 +41,10 @@ namespace TelemetryHealthPredictor.Setup.BuilderExtensions
             builder.Services.AddSingleton<FusionHandler>();
 
             builder.Services.AddSingleton<IResultSender, ResultSender>();
+
+            builder.Services.Configure<ResultFileSettings>
+                (builder.Configuration.GetSection(nameof(ResultFileSettings)));
+            builder.Services.AddSingleton<IResultFileWriter, ResultFileWriter>();
 
             builder.Services.AddSingleton<IPipeline, Pipeline>();
 
