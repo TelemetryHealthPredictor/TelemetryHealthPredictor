@@ -1,9 +1,10 @@
-﻿using TelemetryHealthPredictor.Data;
+﻿using TelemetryHealthPredictor.Data.Messages;
 
 namespace TelemetryHealthPredictor.Algorithm.Delegates.Abstractions
 {
     public interface IResultSender
     {
-        public Task ResultSenderDelegate(AlgorithmResult result);
+        /// <summary>Sends the health update, and the alert if there is one, to the clients.</summary>
+        public Task ResultSenderDelegate(ResultMessages messages);
     }
 }
