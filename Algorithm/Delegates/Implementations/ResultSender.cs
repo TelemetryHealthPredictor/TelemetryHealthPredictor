@@ -1,6 +1,5 @@
 ﻿using Microsoft.AspNetCore.SignalR;
 using TelemetryHealthPredictor.Algorithm.Delegates.Abstractions;
-using AlgoLib.Data.Result_Objects;
 using TelemetryHealthPredictor.Data.Messages;
 using TelemetryHealthPredictor.Setup.Connection;
 
@@ -18,38 +17,14 @@ namespace TelemetryHealthPredictor.Algorithm.Delegates.Implementations
             _hubContext = hubContext;
         }
 
-        public async Task ResultSenderDelegate(AlgorithmResult result)
+        public async Task ResultSenderDelegate(ResultMessages messages)
         {
-            await SendUpdateAsync(result);
+            await _hubContext.Clients.All.SendAsync(UpdateEvent, messages.Update);
 
-            if (result.StateChange is not null)
+            if (messages.Alert is not null)
             {
-                await SendAlertAsync(result.StateChange);
+                await _hubContext.Clients.All.SendAsync(AlertEvent, messages.Alert);
             }
-        }
-
-        private Task SendUpdateAsync(AlgorithmResult result)
-        {
-            HealthUpdateMessage message = new()
-            {
-                HealthScore = result.HealthScore,
-                State = result.State
-            };
-
-            return _hubContext.Clients.All.SendAsync(UpdateEvent, message);
-        }
-
-        private Task SendAlertAsync(StateChange change)
-        {
-            HealthAlertMessage message = new()
-            {
-                NewState = change.NewState,
-                OldState = change.OldState,
-                SlowDriftParameters = change.SlowDriftParameters,
-                SuspiciousParameters = change.SuspiciousParameters
-            };
-
-            return _hubContext.Clients.All.SendAsync(AlertEvent, message);
         }
     }
 }

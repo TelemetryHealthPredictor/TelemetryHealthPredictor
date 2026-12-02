@@ -51,7 +51,7 @@ namespace TelemetryHealthPredictor.Kafka
 
                             TelemetryFrame frame = JsonSerializer.Deserialize<TelemetryFrame>(json)!;
 
-                            await _pipeline.BeginAlgorithm(frame);
+                            await _pipeline.ProcessFrame(frame);
                         }
                     }
                     catch (ConsumeException ex)

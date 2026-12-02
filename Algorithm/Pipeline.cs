@@ -2,8 +2,10 @@
 using AlgoLib.Data.Result_Objects;
 using ParameterDataLib;
 using TelemetryHealthPredictor.Algorithm.Delegates.Abstractions;
+using TelemetryHealthPredictor.Algorithm.Delegates.Implementations;
 using TelemetryHealthPredictor.Algorithm.Handlers;
 using TelemetryHealthPredictor.Data;
+using TelemetryHealthPredictor.Data.Messages;
 
 namespace TelemetryHealthPredictor.Algorithm
 {
@@ -15,12 +17,15 @@ namespace TelemetryHealthPredictor.Algorithm
         private readonly CusumHandler _cusumHandler;
         private readonly FusionHandler _fusionHandler;
         private readonly IResultSender _sender;
+        private readonly IMongoWriter _mongoWriter;
         private readonly IResultFileWriter _resultFile;
         private readonly ILogger<Pipeline> _logger;
 
         // ---- Blocks of the current flight, rebuilt by Init (null before the first flight) ----
         private TransformManyBlock<ParameterData[], KalmanFilterResult>? _kalmanBlock;
-        private ActionBlock<AlgorithmResult>? _senderBlock;
+
+        // Completes when every final block (sender, Mongo updates, Mongo alerts) has finished
+        private Task? _finalBlocksCompletion;
 
         // ---- Flight tracking: the flight ID carried by the current flight's frames ----
         private long? _currentFlightId;
@@ -33,6 +38,7 @@ namespace TelemetryHealthPredictor.Algorithm
             CusumHandler cusumHandler,
             FusionHandler fusionHandler,
             IResultSender sender,
+            IMongoWriter mongoWriter,
             IResultFileWriter resultFile,
             ILogger<Pipeline> logger
         )
@@ -44,10 +50,11 @@ namespace TelemetryHealthPredictor.Algorithm
             _cusumHandler = cusumHandler;
             _fusionHandler = fusionHandler;
             _sender = sender;
+            _mongoWriter = mongoWriter;
             _logger = logger;
         }
 
-        public async Task BeginAlgorithm(TelemetryFrame frame)
+        public async Task ProcessFrame(TelemetryFrame frame)
         {
             ParameterData[] parameters = frame.Batch;
 
@@ -57,7 +64,9 @@ namespace TelemetryHealthPredictor.Algorithm
             if (IsNewFlight(frame.FlightId))
             {
                 await DrainCurrentFlight();
-                Init(parameters[0].TimestampMS);
+
+                // Pass the new flight's ID: _currentFlightId still holds the previous flight's here
+                Init(frame.FlightId, parameters[0].TimestampMS);
             }
 
             _currentFlightId = frame.FlightId;
@@ -77,13 +86,10 @@ namespace TelemetryHealthPredictor.Algorithm
 
         public async Task Completion()
         {
-            if (_senderBlock is not null)
-                await _senderBlock.Completion;
+            if (_finalBlocksCompletion is not null)
+                await _finalBlocksCompletion;
         }
 
-        /// <summary>
-        /// New flight = the first frame ever, or a frame whose flight ID differs from the current flight's.
-        /// </summary>
         private bool IsNewFlight(long flightId)
         {
             if (_currentFlightId is not long currentId)
@@ -101,10 +107,6 @@ namespace TelemetryHealthPredictor.Algorithm
             return false;
         }
 
-        /// <summary>
-        /// Lets every frame of the previous flight leave the pipeline before the algorithms are reset.
-        /// Completed blocks can't be reused, so Init builds new ones afterwards.
-        /// </summary>
         private async Task DrainCurrentFlight()
         {
             if (_kalmanBlock is null)
@@ -114,12 +116,7 @@ namespace TelemetryHealthPredictor.Algorithm
             await Completion();
         }
 
-        /// <summary>
-        /// Starts the flight's result file, resets every algorithm with the baseline values,
-        /// then builds and links a fresh set of blocks. Runs after the previous flight has drained,
-        /// so none of its frames end up in the new file.
-        /// </summary>
-        private void Init(ulong firstTimestampMs)
+        private void Init(long flightId, ulong firstTimestampMs)
         {
             _resultFile.StartFlight(firstTimestampMs);
 
@@ -128,10 +125,11 @@ namespace TelemetryHealthPredictor.Algorithm
             _cusumHandler.Init(_baseline);
             _fusionHandler.Init(_baseline);
 
-            BuildBlocks();
+            BuildBlocks(flightId);
         }
 
-        private void BuildBlocks()
+        /// <param name="flightId">This flight's ID. The message block captures it, so every result of these blocks carries it.</param>
+        private void BuildBlocks(long flightId)
         {
             ExecutionDataflowBlockOptions blockOptions = new()
             {
@@ -149,7 +147,16 @@ namespace TelemetryHealthPredictor.Algorithm
             TransformBlock<KalmanFilterResult, CusumResult> cusumBlock = new(_cusumHandler.CusumDelegate, blockOptions);
             JoinBlock<MahalanobisResult, CusumResult> joinBlock = new(groupingOptions);
             TransformBlock<Tuple<MahalanobisResult, CusumResult>, AlgorithmResult> fusionBlock = new(_fusionHandler.FusionDelegate, blockOptions);
-            ActionBlock<AlgorithmResult> senderBlock = new(_sender.ResultSenderDelegate, blockOptions);
+            TransformBlock<AlgorithmResult, ResultMessages> messageBlock = new(result => ResultMessageBuilder.Build(result, flightId), blockOptions);
+
+            // The targets after this broadcast must stay unbounded: a BroadcastBlock drops a message a full target refuses
+            BroadcastBlock<ResultMessages> resultBroadcastBlock = new(messages => messages);
+            ActionBlock<ResultMessages> senderBlock = new(_sender.ResultSenderDelegate, blockOptions);
+
+            // Sends a full batch every UpdateBatchSize updates, and the remaining partial batch when it completes
+            BatchBlock<ResultMessages> updateBatchBlock = new(IMongoWriter.UpdateBatchSize);
+            ActionBlock<ResultMessages[]> mongoUpdatesBlock = new(_mongoWriter.WriteUpdatesDelegate, blockOptions);
+            ActionBlock<ResultMessages> mongoAlertBlock = new(_mongoWriter.WriteAlertDelegate, blockOptions);
 
             DataflowLinkOptions linkOptions = new()
             {
@@ -162,10 +169,15 @@ namespace TelemetryHealthPredictor.Algorithm
             mahalanobisBlock.LinkTo(joinBlock.Target1, linkOptions);
             cusumBlock.LinkTo(joinBlock.Target2, linkOptions);
             joinBlock.LinkTo(fusionBlock, linkOptions);
-            fusionBlock.LinkTo(senderBlock, linkOptions);
+            fusionBlock.LinkTo(messageBlock, linkOptions);
+            messageBlock.LinkTo(resultBroadcastBlock, linkOptions);
+            resultBroadcastBlock.LinkTo(senderBlock, linkOptions);
+            resultBroadcastBlock.LinkTo(updateBatchBlock, linkOptions);
+            updateBatchBlock.LinkTo(mongoUpdatesBlock, linkOptions);
+            resultBroadcastBlock.LinkTo(mongoAlertBlock, linkOptions, messages => messages.Alert is not null);
 
             _kalmanBlock = kalmanBlock;
-            _senderBlock = senderBlock;
+            _finalBlocksCompletion = Task.WhenAll(senderBlock.Completion, mongoUpdatesBlock.Completion, mongoAlertBlock.Completion);
         }
     }
 }

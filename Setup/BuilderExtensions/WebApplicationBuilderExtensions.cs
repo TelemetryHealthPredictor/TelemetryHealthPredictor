@@ -8,6 +8,7 @@ using TelemetryHealthPredictor.Algorithm.Handlers;
 using TelemetryHealthPredictor.Config;
 using TelemetryHealthPredictor.Config.Builders;
 using TelemetryHealthPredictor.Config.Settings;
+using MongoLib;
 using TelemetryHealthPredictor.Kafka;
 using ThpUtils.Naming;
 
@@ -42,12 +43,17 @@ namespace TelemetryHealthPredictor.Setup.BuilderExtensions
 
             builder.Services.AddSingleton<IResultSender, ResultSender>();
 
+            builder.Services.AddMongoLib(builder.Configuration);
+            builder.Services.AddSingleton<IMongoWriter, MongoWriter>();
+
             builder.Services.Configure<ResultFileSettings>
                 (builder.Configuration.GetSection(nameof(ResultFileSettings)));
             builder.Services.AddSingleton<IResultFileWriter, ResultFileWriter>();
 
             builder.Services.AddSingleton<IPipeline, Pipeline>();
 
+            // Hosted services start in this order: create the health collections before consuming
+            builder.Services.AddHostedService<HealthCollectionsInitializer>();
             builder.Services.AddHostedService<KafkaConsumerService>();
 
             return builder;
