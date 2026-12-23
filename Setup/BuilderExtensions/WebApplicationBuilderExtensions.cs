@@ -1,14 +1,15 @@
-﻿using System.Text.Json.Serialization;
+using System.Text.Json.Serialization;
 using AlgoLib.Algorithms.Abstractions;
 using AlgoLib.Algorithms.Implementations;
+using KafkaLib;
+using MongoLib;
+using ParameterDataLib;
 using TelemetryHealthPredictor.Algorithm;
 using TelemetryHealthPredictor.Algorithm.Delegates.Abstractions;
 using TelemetryHealthPredictor.Algorithm.Delegates.Implementations;
 using TelemetryHealthPredictor.Algorithm.Handlers;
-using TelemetryHealthPredictor.Config;
 using TelemetryHealthPredictor.Config.Builders;
 using TelemetryHealthPredictor.Config.Settings;
-using MongoLib;
 using TelemetryHealthPredictor.Kafka;
 using ThpUtils.Naming;
 
@@ -16,14 +17,13 @@ namespace TelemetryHealthPredictor.Setup.BuilderExtensions
 {
     public static class WebApplicationBuilderExtensions
     {
+        private const string LiveConsumerSection = "LiveConsumer";
+
         public static WebApplicationBuilder RegisterServices(this WebApplicationBuilder builder)
         {
             builder.Services.AddSignalR()
                 .AddJsonProtocol(options =>
                     options.PayloadSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
-
-            builder.Services.Configure<KafkaConsumerConfig>
-                (builder.Configuration.GetSection(nameof(KafkaConsumerConfig)));
 
             builder.Services.AddNaming(builder.Configuration);
 
@@ -50,13 +50,25 @@ namespace TelemetryHealthPredictor.Setup.BuilderExtensions
                 (builder.Configuration.GetSection(nameof(ResultFileSettings)));
             builder.Services.AddSingleton<IResultFileWriter, ResultFileWriter>();
 
+            builder.Services.AddOptions<HealthUpdateBatchSettings>()
+                .Bind(builder.Configuration.GetSection(nameof(HealthUpdateBatchSettings)))
+                .Validate(settings => settings.UpdateBatchSize > 0,
+                    $"{nameof(HealthUpdateBatchSettings)}:{nameof(HealthUpdateBatchSettings.UpdateBatchSize)} must be positive.")
+                .Validate(settings => settings.FlushIntervalSeconds > 0,
+                    $"{nameof(HealthUpdateBatchSettings)}:{nameof(HealthUpdateBatchSettings.FlushIntervalSeconds)} must be positive.")
+                .ValidateOnStart();
+
             builder.Services.AddSingleton<IPipeline, Pipeline>();
 
-            // Hosted services start in this order: create the health collections before consuming
             builder.Services.AddHostedService<HealthCollectionsInitializer>();
-            builder.Services.AddHostedService<KafkaConsumerService>();
+            builder.Services.AddKafkaConsumer<TelemetryFrame, LiveFrameHandler>(GetLiveConsumerSettings(builder.Configuration));
 
             return builder;
+        }
+
+        private static KafkaConsumerSettings GetLiveConsumerSettings(IConfiguration configuration)
+        {
+            return configuration.GetSection(LiveConsumerSection).Get<KafkaConsumerSettings>() ?? new KafkaConsumerSettings();
         }
     }
 }

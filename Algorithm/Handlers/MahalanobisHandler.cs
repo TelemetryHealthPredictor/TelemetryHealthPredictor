@@ -22,7 +22,6 @@ namespace TelemetryHealthPredictor.Algorithm.Handlers
         {
             _mahalanobis.ComputeD2(kalmanResult);
 
-            // Only searches for outliers if d² is above its threshold
             _mahalanobis.FindOutlierParameters();
 
             return _mahalanobis.GetResult();

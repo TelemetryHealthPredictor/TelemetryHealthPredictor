@@ -3,7 +3,6 @@ using TelemetryHealthPredictor.Data.Messages;
 
 namespace TelemetryHealthPredictor.Algorithm.Delegates.Implementations
 {
-    /// <summary>Builds the client messages of one result, once, for both the ResultSender and the MongoWriter.</summary>
     public static class ResultMessageBuilder
     {
         public static ResultMessages Build(AlgorithmResult result, long flightId)

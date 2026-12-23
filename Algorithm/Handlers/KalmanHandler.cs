@@ -19,10 +19,6 @@ namespace TelemetryHealthPredictor.Algorithm.Handlers
             _kalmanFilter.Init(baseline.QcVector, baseline.R0Matrix, baseline.ForgettingFactor);
         }
 
-        /// <returns>
-        /// No result while the filter is settling (first minute of the flight)
-        /// or until every parameter has been measured once; otherwise one result.
-        /// </returns>
         public KalmanFilterResult[] KalmanDelegate(ParameterData[] measurements)
         {
             _kalmanFilter.Predict(measurements);

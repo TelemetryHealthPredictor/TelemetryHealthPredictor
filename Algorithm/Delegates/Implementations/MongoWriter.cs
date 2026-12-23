@@ -1,6 +1,7 @@
 using MongoLib;
 using MongoLib.Documents;
 using TelemetryHealthPredictor.Algorithm.Delegates.Abstractions;
+using TelemetryHealthPredictor.Algorithm.Delegates.Helpers;
 using TelemetryHealthPredictor.Data.Messages;
 
 namespace TelemetryHealthPredictor.Algorithm.Delegates.Implementations
@@ -24,7 +25,7 @@ namespace TelemetryHealthPredictor.Algorithm.Delegates.Implementations
             HealthUpdateEntry[] updates = batch
                 .Select(messages => new HealthUpdateEntry
                 {
-                    Timestamp = ToUtc(messages.TimestampMs),
+                    Timestamp = TimestampUtils.ToUtc(messages.TimestampMs),
                     HealthScore = messages.Update.HealthScore,
                     State = messages.Update.State.ToString()
                 })
@@ -38,7 +39,6 @@ namespace TelemetryHealthPredictor.Algorithm.Delegates.Implementations
             }
             catch (Exception ex)
             {
-                // Catch everything: an exception here would fault the block and stop the pipeline
                 _logger.LogError(ex, "Can't save {Count} health updates of flight {FlightId}; skipping them.", updates.Length, flightId);
             }
         }
@@ -51,7 +51,7 @@ namespace TelemetryHealthPredictor.Algorithm.Delegates.Implementations
             HealthAlertDocument document = new()
             {
                 FlightId = messages.FlightId,
-                Timestamp = ToUtc(messages.TimestampMs),
+                Timestamp = TimestampUtils.ToUtc(messages.TimestampMs),
                 NewState = alert.NewState.ToString(),
                 OldState = alert.OldState.ToString(),
                 SlowDriftParameters = alert.SlowDriftParameters,
@@ -64,15 +64,9 @@ namespace TelemetryHealthPredictor.Algorithm.Delegates.Implementations
             }
             catch (Exception ex)
             {
-                // Catch everything: an exception here would fault the block and stop the pipeline
                 _logger.LogError(ex, "Can't save the {OldState} -> {NewState} alert of flight {FlightId}; skipping it.",
                     document.OldState, document.NewState, document.FlightId);
             }
-        }
-
-        private static DateTime ToUtc(ulong timestampMs)
-        {
-            return DateTimeOffset.FromUnixTimeMilliseconds((long)timestampMs).UtcDateTime;
         }
     }
 }

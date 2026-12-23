@@ -3,6 +3,7 @@ using System.Text;
 using AlgoLib.Data.Result_Objects;
 using Microsoft.Extensions.Options;
 using TelemetryHealthPredictor.Algorithm.Delegates.Abstractions;
+using TelemetryHealthPredictor.Algorithm.Delegates.Helpers;
 using TelemetryHealthPredictor.Config.Settings;
 
 namespace TelemetryHealthPredictor.Algorithm.Delegates.Implementations
@@ -20,7 +21,6 @@ namespace TelemetryHealthPredictor.Algorithm.Delegates.Implementations
         private readonly string _runStart;
         private readonly ILogger<ResultFileWriter> _logger;
 
-        // StartFlight and Write run on different threads (Kafka consumer and Fusion block)
         private readonly object _lock = new();
 
         private StreamWriter? _writer;
@@ -42,14 +42,13 @@ namespace TelemetryHealthPredictor.Algorithm.Delegates.Implementations
             {
                 CloseFile();
 
-                string flightStart = ToUtc(firstTimestampMs).ToString(FileTimeFormat, Culture);
+                string flightStart = TimestampUtils.ToUtc(firstTimestampMs).ToString(FileTimeFormat, Culture);
                 _path = Path.Combine(_folder, $"thp_{_runStart}_flight_{flightStart}.log");
 
                 try
                 {
                     Directory.CreateDirectory(_folder);
 
-                    // Append, so a second flight starting in the same second never overwrites the first
                     _writer = new StreamWriter(_path, append: true, Encoding.UTF8) { AutoFlush = true };
 
                     _logger.LogInformation("Writing results to {Path}.", _path);
@@ -65,7 +64,6 @@ namespace TelemetryHealthPredictor.Algorithm.Delegates.Implementations
         {
             lock (_lock)
             {
-                // No file: before the first flight, or after a failed write in this flight
                 if (_writer is null)
                     return;
 
@@ -90,7 +88,7 @@ namespace TelemetryHealthPredictor.Algorithm.Delegates.Implementations
 
         private static string FormatFrame(MahalanobisResult mahalanobis, CusumResult cusum, ScoreLosses losses, AlgorithmResult result)
         {
-            string time = ToUtc(result.TimestampMs).ToString(LineTimeFormat, Culture);
+            string time = TimestampUtils.ToUtc(result.TimestampMs).ToString(LineTimeFormat, Culture);
             StringBuilder lines = new();
 
             lines.AppendLine(Culture, $"Mahalanobis d2 at {time}: {mahalanobis.DistanceSquared.ToString(ValueFormat, Culture)}");
@@ -117,15 +115,6 @@ namespace TelemetryHealthPredictor.Algorithm.Delegates.Implementations
             return names is { Length: > 0 } ? string.Join(", ", names) : EmptyList;
         }
 
-        private static DateTime ToUtc(ulong timestampMs)
-        {
-            return DateTimeOffset.FromUnixTimeMilliseconds((long)timestampMs).UtcDateTime;
-        }
-
-        /// <summary>
-        /// Logs the error once and stops writing this flight's file, so a full disk doesn't stop scoring.
-        /// The next flight tries again with a new file.
-        /// </summary>
         private void ReportFailure(Exception ex)
         {
             _logger.LogError(ex, "Can't write to the result file {Path}; skipping results until the next flight.", _path);

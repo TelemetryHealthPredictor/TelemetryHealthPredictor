@@ -2,10 +2,6 @@ using MongoLib.Init;
 
 namespace TelemetryHealthPredictor.Setup
 {
-    /// <summary>
-    /// Makes sure the health_updates and health_alerts collections and their indexes exist at startup.
-    /// If MongoDB can't be reached, it logs the error and THP still starts: scoring doesn't depend on the database.
-    /// </summary>
     public sealed class HealthCollectionsInitializer : IHostedService
     {
         private readonly MongoDbInitializer _initializer;

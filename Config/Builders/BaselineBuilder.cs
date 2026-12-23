@@ -11,10 +11,6 @@ namespace TelemetryHealthPredictor.Config.Builders
 {
     public static class BaselineBuilder
     {
-        /// <summary>
-        /// Index in the d² ladder of the value exceeded by 1% of normal frames.
-        /// Ladder: 0 = 100%, 1 = 10%, 2 = 1%, 3 = 0.1%, ...
-        /// </summary>
         private const int D2OnePercentLevelIndex = 2;
 
         public static Baseline Build(IServiceProvider provider)
@@ -95,7 +91,6 @@ namespace TelemetryHealthPredictor.Config.Builders
         {
             string key = settings.HealthStateThresholdsKey;
 
-            // Throws if any of the thresholds is missing, because they're all required properties
             return GetElement(scalars, settings, key).Deserialize<HealthStateThresholds>()
                 ?? throw new InvalidDataException($"'{key}' is null in '{settings.ScalarsFileName}'.");
         }
