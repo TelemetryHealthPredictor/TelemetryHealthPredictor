@@ -1,4 +1,4 @@
-﻿using TelemetryHealthPredictor.Data;
+using ParameterDataLib;
 
 namespace TelemetryHealthPredictor.Algorithm
 {
@@ -6,7 +6,7 @@ namespace TelemetryHealthPredictor.Algorithm
     {
         public Task Completion();
 
-        public void BeginAlgorithm(IncomingFlightParameter[] parameter);
+        public Task ProcessFrame(TelemetryFrame frame);
 
         public void Complete();
 
